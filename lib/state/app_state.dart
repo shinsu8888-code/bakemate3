@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/utils.dart' as util;
 import '../data/app_repository.dart';
+import '../data/ingredient_catalog.dart';
 import '../models/daily_record.dart';
 import '../models/ingredient.dart';
 import '../models/product.dart';
@@ -63,6 +64,82 @@ class AppState extends ChangeNotifier {
   Future<void> deleteIngredient(String id) async {
     await repo.deleteIngredient(id);
     notifyListeners();
+  }
+
+  /// 단가표(엑셀) 일괄 불러오기 결과
+  /// - added: 새로 등록한 재료 수
+  /// - updated: 같은 이름·같은 단위의 기존 재료 단가를 갱신한 수
+  /// - skipped: 같은 이름이지만 단위가 달라 건드리지 않은 수
+  Future<CatalogImportResult> importIngredientCatalog(
+    List<CatalogItem> items,
+  ) async {
+    final byName = <String, Ingredient>{
+      for (final i in repo.ingredients) i.name.trim(): i,
+    };
+    var added = 0;
+    var updated = 0;
+    var skipped = 0;
+    // 신규 재료의 기준 단가 기록은 항상 가장 먼저 재생되도록 아주 오래된 날짜로 둔다.
+    // (이후 입력하는 입고/출고가 이 기록보다 먼저 계산되어 지워지는 일을 막는다)
+    final baselineDate = DateTime(2000, 1, 1);
+    final now = DateTime.now();
+
+    for (final item in items) {
+      final name = item.name.trim();
+      if (name.isEmpty || item.quantity <= 0) {
+        skipped++;
+        continue;
+      }
+      final existing = byName[name];
+
+      if (existing == null) {
+        final ingredient = Ingredient(
+          id: util.newId('i_'),
+          name: name,
+          baseUnit: item.unit,
+        );
+        await repo.saveIngredient(ingredient);
+        await repo.addLedgerEntry(
+          PurchaseEntry(
+            id: util.newId('pe_'),
+            ingredientId: ingredient.id,
+            date: baselineDate,
+            type: LedgerType.adjust,
+            quantity: 0, // 재고 0으로 시작, 단가만 등록
+            unitCost: item.unitCost,
+            inputQuantity: item.quantity,
+            inputUnit: item.unit,
+            memo: '단가표 기준 단가 등록 (재고 0)',
+          ),
+        );
+        byName[name] = ingredient;
+        added++;
+      } else if (existing.baseUnit == item.unit) {
+        // 기존 재료: 재고는 그대로 두고 단가만 단가표 기준으로 맞춘다.
+        await repo.addLedgerEntry(
+          PurchaseEntry(
+            id: util.newId('pe_'),
+            ingredientId: existing.id,
+            date: now,
+            type: LedgerType.adjust,
+            quantity: existing.currentStock,
+            unitCost: item.unitCost,
+            inputQuantity: item.quantity,
+            inputUnit: item.unit,
+            memo: '단가표 기준 단가 갱신 (재고 유지)',
+          ),
+        );
+        updated++;
+      } else {
+        skipped++;
+      }
+    }
+    notifyListeners();
+    return CatalogImportResult(
+      added: added,
+      updated: updated,
+      skipped: skipped,
+    );
   }
 
   // ---------- Ledger ----------
@@ -233,4 +310,17 @@ class AppState extends ChangeNotifier {
   int get recipeMissingCount => repo.activeProducts
       .where((p) => repo.recipeForProduct(p.id) == null)
       .length;
+}
+
+/// 단가표 일괄 불러오기 결과
+class CatalogImportResult {
+  const CatalogImportResult({
+    required this.added,
+    required this.updated,
+    required this.skipped,
+  });
+
+  final int added;
+  final int updated;
+  final int skipped;
 }

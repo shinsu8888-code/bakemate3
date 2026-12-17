@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/utils.dart';
+import '../data/ingredient_catalog.dart';
 import '../models/ingredient.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -20,6 +21,30 @@ class IngredientScreen extends StatefulWidget {
 class _IngredientScreenState extends State<IngredientScreen> {
   String _query = '';
   String _category = '전체';
+
+  /// 단가표(엑셀) 일괄 불러오기
+  Future<void> _importCatalog() async {
+    final state = context.read<AppState>();
+    final ok = await confirmDialog(
+      context,
+      title: '단가표 불러오기',
+      message:
+          '단가표의 재료 ${kIngredientCatalog.length}개를 불러옵니다.\n\n'
+          '· 없는 재료는 새로 등록합니다 (재고 0)\n'
+          '· 같은 이름의 기존 재료는 단가만 바꾸고 재고는 그대로 둡니다\n'
+          '· 단위가 다른 같은 이름의 재료는 건드리지 않습니다\n\n'
+          '계속할까요?',
+      confirmText: '불러오기',
+    );
+    if (!ok || !mounted) return;
+
+    final result = await state.importIngredientCatalog(kIngredientCatalog);
+    if (!mounted) return;
+    showSnack(
+      context,
+      '새 재료 ${result.added}개 · 단가 갱신 ${result.updated}개 · 건너뜀 ${result.skipped}개',
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -42,6 +67,11 @@ class _IngredientScreenState extends State<IngredientScreen> {
       appBar: AppBar(
         title: const Text('재료 · 재고'),
         actions: [
+          IconButton(
+            tooltip: '단가표 불러오기',
+            onPressed: _importCatalog,
+            icon: const Icon(Icons.playlist_add_outlined, size: 22),
+          ),
           IconButton(
             tooltip: '입고 원장',
             onPressed: () => Navigator.push(
